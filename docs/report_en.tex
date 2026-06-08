@@ -1,0 +1,415 @@
+%==============================================================
+% What Happens Next? — Report (Tracks A & B), English version
+% Authors: Baptiste Duperray, Clarisse Douysset (CSC_43M04_EP, Polytechnique 2026)
+%==============================================================
+% Build: pdflatex report_en.tex (two passes)
+%==============================================================
+
+\documentclass[10pt,twocolumn,letterpaper]{article}
+\usepackage[margin=0.78in]{geometry}
+\setlength{\columnsep}{0.27in}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage[english]{babel}
+\usepackage{lmodern}
+\usepackage{microtype}
+\usepackage{graphicx}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage{xcolor}
+\usepackage[hidelinks]{hyperref}
+\usepackage{cite}
+\usepackage{caption}
+\captionsetup{font=small,labelfont=sc,skip=4pt}
+\usepackage{titlesec}
+\titleformat{\section}{\normalfont\large\bfseries}{\thesection.}{0.5em}{}
+\titleformat{\subsection}{\normalfont\normalsize\itshape}{\thesubsection}{0.5em}{}
+\titleformat{\subsubsection}{\normalfont\normalsize\bfseries}{\thesubsubsection}{0.5em}{}
+\titlespacing*{\section}{0pt}{1.4ex}{0.6ex}
+\titlespacing*{\subsection}{0pt}{1.0ex}{0.4ex}
+\titlespacing*{\subsubsection}{0pt}{0.8ex}{0.3ex}
+\setlength{\parskip}{1pt}
+\setlength{\parindent}{1.2em}
+\graphicspath{{figures/}{docs/figures/}}
+
+\title{\vspace{-2em}\textit{What Happens Next?}\\
+\large Action anticipation from four frames: $1^{\mathrm{st}}$ place closed-world track, $2^{\mathrm{nd}}$ place open-world track}
+\author{Clarisse Douysset\\Baptiste Duperray\\
+\'Ecole Polytechnique, CSC\_43M04\_EP\\}
+\date{}
+
+\begin{document}
+\twocolumn[
+  \begin{@twocolumnfalse}
+    \maketitle
+    \vspace{-1.8em}
+    \begin{center}
+      \begin{minipage}{0.92\textwidth}
+        \small
+        \noindent\textit{Abstract.}\quad
+        The \textit{What Happens Next?} challenge asks to predict the ongoing action among thirty-three
+        classes from only the four frames covering the first forty percent of a Something--Something--V2
+        clip, over two independent Kaggle tracks: one closed-world (training restricted to the provided
+        data), one open-world (any public pre-training allowed). Under a bounded compute budget and a
+        modest training set, our approach starts from one observation: an error analysis shows that the
+        ceiling of a from-scratch encoder is neither temporal nor spatial, but fine-grained visual
+        (confusing visually close actions, such as taking vs.\ showing an object): it is representation
+        quality, not the temporal head, that must improve. On the closed-world track we answer this by
+        self-pre-training an encoder (MAE/iBOT) on the challenge data only, distilling it with
+        pseudo-labels, then aggregating a large pool of models with a per-class softmax weighting; on the
+        open-world track, a systematic exploration of video foundation models singles out domain-aligned
+        (SSv2) pre-training as the decisive lever. Our best submissions reach $\mathbf{0.6070}$
+        ($1^{\mathrm{st}}$ place, Track~A) and $\mathbf{0.7517}$ ($2^{\mathrm{nd}}$ place, Track~B).
+        The two authors contributed equally throughout, in constant exchange across training, Track~B exploration and coding.
+      \end{minipage}
+    \end{center}
+    \vspace{1em}
+  \end{@twocolumnfalse}
+]
+
+%=================================================================
+\section{Problem statement}
+\label{sec:problem}
+%=================================================================
+
+\noindent\textbf{The task.} The challenge builds on a subset of Something--Something--V2~\cite{goyal2017something}: $44{,}993$ training clips and $6{,}745$ validation clips (about $52{,}000$ labelled clips), plus $6{,}912$ test clips. Each clip is represented by only four JPEG frames at $224\!\times\!224$, extracted from the first forty percent of the original video. The task is therefore anticipation: from a very short visual context, predict the upcoming action among thirty-three classes (class~$27$ is empty in the provided set, i.e.\ $32$ effectively populated classes). The metric is top-1 accuracy.
+
+\smallskip\noindent\textbf{Evaluation protocol and reported scores.} The metric is always top-1 accuracy; we are explicit about the set it is measured on. When a model is trained on the $44{,}993$ training clips only, we report its accuracy on the $6{,}745$ held-out validation clips and call it a \emph{validation} (``val'') score: the model never sees those clips, so the estimate is leakage-free. When a model is instead trained with the validation clips inside its training set (the full-data refits behind our Track-A submission, \S\ref{sec:method-stacker}, and the single-epoch full-corpus fits on Track~B), its validation accuracy would be leaked; we therefore do not report that number and give the Kaggle \emph{leaderboard} (``LB'') score on the $6{,}912$ test clips instead, computed from labels we never observe. Our convention is thus simple: a reported score is a held-out val score, unless the underlying model has seen the validation set, in which case it is an LB score. The two headline results, $\mathbf{0.6070}$ (Track~A) and $\mathbf{0.7517}$ (Track~B), are LB scores. We fit nothing on the test labels: the ensemble weights are tuned only on held-out validation folds (\S\ref{sec:method-stacker}), and the sidecar scheme keeps the final, full-data submission leakage-free. The close agreement between our best single member ($0.6061$ val) and the Track-A submission ($0.6070$ LB) indicates we did not overfit the validation set.
+
+\smallskip\noindent\textbf{Two tracks.} \textbf{Track~A} (closed-world) forbids any use of external data: only the data provided by the challenge may be used. This rule therefore also rules out any imported weights: no model pre-trained on ImageNet, Kinetics, SSv2 or any other corpus may be loaded. \textbf{Track~B} (open-world) lifts this constraint and allows any public pre-training; the work there is thus mostly exploratory (finding models already pre-trained on SSv2 and effective on our sub-challenge).
+
+\smallskip\noindent\textbf{Two structuring constraints.} The first is the \textbf{GPU compute budget}: training runs on a shared university cluster, one card per job, and the challenge has a limited duration. A self-supervised pre-training over the whole corpus takes several days; the number of epochs we can accumulate is therefore mechanically bounded, and we will show (\S\ref{sec:res-pretrain}) that the accuracy of our best models was still rising with the number of pre-training epochs, which makes it our main avenue for improvement (\S\ref{sec:concl}). The second is the \textbf{modest dataset size}: about $52{,}000$ clips limit the number of parameters of the models we can test, since large models would easily memorise this amount of data. This constraint directly motivates two ingredients: self-supervised pre-training on the challenge data only (\S\ref{sec:method-ssl}) and pseudo-label distillation (\S\ref{sec:method-pseudo}), which adds the $6{,}912$ test images to the corpus (trading off some accuracy on the training labels).
+
+%=================================================================
+\section{Method}
+\label{sec:method}
+%=================================================================
+
+\noindent\textbf{Compute setup.} The cluster is shared and has no central scheduler, so we wrote a small script that scans the machines for idle cards (checking GPU and CPU load before claiming one) and launched runs around the clock. We started on the challenge from its very beginning, which let us avoid the GPU congestion of the final days.
+
+\subsection{Track~A: a visual encoder topped by a temporal head}
+\label{sec:method-scratch}
+
+All our Track~A models share the same two-block structure: a visual \textbf{encoder} produces one feature vector per frame, which a \textbf{temporal head} then aggregates, over the four frames, into a prediction among $33$ classes. We present in turn the from-scratch encoder, the temporal head, then the encoder we pre-train on the challenge data only. All follow a common training recipe: AdamW (learning rate $1.5\!\cdot\!10^{-4}$, weight decay $0.05$), cosine schedule with warmup, label smoothing $\varepsilon\!=\!0.15$ and bfloat16 precision.
+
+\smallskip\noindent\textbf{Augmentation.} All transforms are applied identically to the four frames of a clip (intra-clip consistency), and no temporal augmentation is used. Each transform is drawn on the fly during training, with its own probability. The common base comprises a HorizontalFlip together with a label swap between classes $18$ (Pulling L$\to$R) and $19$ (Pulling R$\to$L), the only left-right mirror pair in the dataset, a light ColorJitter and an occasional Gaussian blur. The augmentation strength is a knob we tune per architecture on the validation set. From-scratch training, more exposed to overfitting in the absence of pre-training, adds a stronger augmentation: RandAugment ($2$ to $3$ of the above operations per clip), a mild RandomResizedCrop (scale $0.7$--$1.0$) and, in the most regularised configurations, mixes of several clips ($0.2$ of one clip onto another, to add noise and make the model robust). Conversely, fine-tuning a pre-trained encoder sticks to the common base, since fine adjustment works better without too strong a distortion of the clips (observed empirically). Finally, at inference we average predictions over several views (test-time augmentation, TTA): the image and its horizontal mirror (with the $18\!\leftrightarrow\!19$ swap) and a five-crop; these views then feed the aggregation (\S\ref{sec:method-stacker}).
+
+\subsubsection{From-scratch encoder}
+
+Three families: (i)~\textit{pure convolutional} (ResNet18, EfficientNet-B0, EfficientNetV2-S/M); (ii)~\textit{3D convolutional} (R(2+1)D-18, MC3-18, S3D), designed for sixteen frames and here adapted to four by trilinear interpolation; (iii)~\textit{convolution-attention hybrids} (EfficientFormer-L~\cite{li2023efficientformer}, EfficientFormerV2-L, MaxViT, CoAtNet, NextViT-S), which keep genuine convolutional stages early in the network, before the attention blocks. This last family proved the most effective without pre-training. Indeed, a pure Vision Transformer has no real convolution stage: it must learn locality from data alone, which calls for ImageNet-scale corpora; on our $\sim\!52{,}000$ clips it fails, and its accuracy collapses to $\sim\!6\%$, the score of a constant predictor always choosing the most frequent class. The convolutional stages of the hybrid models, which wire in locality and translation invariance from the start, do converge ($0.44$ in validation). An optical-flow channel (Farneback, six-channel ResNet18) was also tested.
+
+\subsubsection{Temporal head}
+\label{sec:method-head}
+
+The head aggregates the four vectors of a clip into a single representation. Besides simple baselines (temporal mean, order-invariant, and $1$D temporal convolution), we compare four families: (i)~\textit{recurrent} (LSTM, BiLSTM), which scans the four vectors as a sequence while maintaining a hidden state updated frame by frame, the last output (or the concatenation of both directions, for the BiLSTM) summarising the clip; (ii)~\textit{attention} (simple transformer): we reuse the \textit{extra learnable class embedding} seen for ViTs, a learned token prepended to the four vectors (with sinusoidal positional encoding); after two self-attention layers~\cite{vaswani2017attention}, its final state provides the aggregated clip representation; (iii)~\textit{Perceiver}~\cite{jaegle2021perceiver}, where $16$ learned latent queries probe the four vectors by cross-attention then self-attend, their mean forming the clip representation; (iv)~\textit{hybrid}, which concatenates the Perceiver and BiLSTM outputs before the classification layer, combining the attention view and the chronological-order view.
+
+\subsubsection{Encoder pre-trained on the challenge data only}
+\label{sec:method-ssl}
+
+The error analysis (\S\ref{sec:res-scratch}) locates the bottleneck in the quality of the visual representations. To overcome it while staying Track~A compliant, we pre-train the encoder ourselves on the challenge videos only.
+
+\smallskip\noindent\textbf{Self-supervised objectives.} We pre-train the encoder by masked autoencoding, in two variants (Fig.~\ref{fig:archi}). The first is an image-level 2D Masked Autoencoder~\cite{he2022mae} on ViT-B/16 ($768$d, $12$ layers, $12$ heads; decoder $384$d $\times 4$, $16\!\times\!16$ patches, masking ratio $0.75$, normalised-target loss), which tokenises each frame independently. The second is a tubelet video MAE~\cite{tong2022videomae} on a smaller ViT-S/16 (a $2\!\times\!16\!\times\!16$ input convolution yields $392$ space-time tubes per clip, decoder $256$d $\times 4$, tube masking $0.75$). Our strongest backbone is a ViT-B first initialised by $500$ epochs of iBOT~\cite{zhou2022ibot} (masked image modelling whose reconstruction targets come from an online teacher-student tokeniser rather than raw pixels), then continued with MAE through the cascade below.
+
+\smallskip\noindent\textbf{SSL cascade.} Since a finished cosine cycle is essentially zero, naively extending a pre-training brings nothing. We therefore adopt a cascade: at each generation, encoder and decoder are reloaded but the optimiser and scheduler are reset, opening a new cycle. The sequence \textsc{ssl500} (iBOT) $\to$ \textsc{ssl600} ($+100$ MAE ep., loss $0.19$) $\to$ \textsc{ssl700} ($+86$ ep., loss $0.18$) $\to$ \textsc{ssl800} ($+100$ ep., loss $0.175$) $\to$ \textsc{ssl1000} (loss $0.16$) corresponds to the same encoder revisited several times.
+
+\smallskip\noindent\textbf{Supervised fine-tuning.} Because the image MAE encodes each frame independently, at fine-tuning we graft a zero-initialised temporal (``SpaceTime'') attention into the last six ViT blocks, so the encoder also mixes information across the four frames. The pre-trained encoder is then fine-tuned end-to-end with layer-wise learning-rate decay (LLRD, factor $0.65$--$0.70$), progressive drop\_path ($0\!\to\!0.20$), $60$ epochs, weight EMA ($\alpha\!=\!0.9999$) and SWA from epoch $40$. On top we reuse the same temporal heads as for the from-scratch backbones (\S\ref{sec:method-head}): an attentive probe (a single-query attention head), a Perceiver, a BiLSTM, or a Hybrid concatenating the last two.
+
+\subsection{Track~B: HuggingFace exploration and anti-memorisation fine-tuning}
+\label{sec:method-trackb}
+
+\smallskip\noindent\textbf{Exploration.} The main effort on Track~B went into a deep exploration of the public catalogue, mostly via HuggingFace, covering four pre-training regimes: (i)~ImageNet-supervised (ConvNeXt-T/S~\cite{liu2022convnext}, EfficientNetV2-S, LSTM head); (ii)~Kinetics-400-supervised (MViTv2-S~\cite{li2022mvitv2}, TimeSformer~\cite{bertasius2021timesformer}, UniFormer-S~\cite{li2022uniformer}, Swin3D); (iii)~SSv2-supervised (VideoMAE-B and VideoMAE-L); (iv)~SSv2 self-supervised then fine-tuned (V-JEPA-2-L~\cite{bardes2024vjepa} and InternVideo2-1B~\cite{wang2024internvideo}). We also cached non-action-oriented models (DINOv2~\cite{oquab2024dinov2}+MLP, CoTracker3~\cite{karaev2024cotracker3}+MLP) to gauge their diversity.
+
+\smallskip\noindent\textbf{Freeze or not? Do not freeze.} Fine-tuning freezes no layer: the whole encoder learns, the $174$-class SSv2 classifier head being replaced by a re-initialised $33$-class linear layer. A frozen-backbone linear probe on V-JEPA-2 does not exceed $0.3729$, against $\sim\!0.70$ for full fine-tuning: freezing collapses performance. To stabilise optimisation with a fresh head, we apply a split learning rate: the encoder gets a small rate ($\sim\!1\!\cdot\!10^{-5}$) and the head a thirty-times larger one ($\sim\!3\!\cdot\!10^{-4}$). AdamW (wd $0.10$), gradient accumulation $\times 8$ (batch $1$), cosine, label smoothing $\varepsilon\!=\!0.10$, bfloat16, clip-coherent augmentation (HFlip $18\!\leftrightarrow\!19$), no RandomResizedCrop and no LoRA. The four frames are brought to the model's native length by repetition (InternVideo2: $4\!\to\!8$) or trilinear interpolation (V-JEPA: $4\!\to\!16$ at $256$\,px). A decisive observation: a single epoch over the full corpus beats several epochs over a subset, where the collapse of the training loss betrays memorisation; InternVideo2-1B in a single epoch over the full corpus reaches $0.7214$ on the leaderboard (this fit includes the validation set, so per our convention, \S\ref{sec:problem}, we report its LB score rather than a leaked val).
+
+\subsection{Data-efficient tricks and aggregation}
+\label{sec:method-tricks}
+
+The modest dataset size pushed us to three cross-cutting techniques, all Track~A compliant.
+
+\subsubsection{Pseudo-label distillation (Track~A)}
+\label{sec:method-pseudo}
+
+Track~A forbids the test labels, but nothing prevents us from using the test images as extra unlabelled data. We exploit this through self-training: our current best ensemble predicts a label for every test clip (a hard argmax, with no confidence threshold), and we keep these predictions as pseudo-labels. A new model is then trained on the real training set augmented with the $6{,}912$ pseudo-labelled test clips (a plain concatenation at loading time), under the same cross-entropy loss as elsewhere. This model in turn feeds back into the ensemble, which produces cleaner pseudo-labels; we repeated the cycle three times. The loop stays Track~A compliant, since the true test labels are never seen, and it helps the BiLSTM head most (\S\ref{sec:res-pseudo}). A soft variant (using the ensemble's full softmax distributions as targets via a temperature KL loss) was implemented but not deployed.
+
+\subsubsection{Per-class softmax-weighted aggregation}
+\label{sec:method-stacker}
+
+For each member $i$, we cache its softmax outputs on validation and test, $P_i\!\in\!\mathbb{R}^{N_v\times 33}$ and $Q_i\!\in\!\mathbb{R}^{N_t\times 33}$. Aggregation is performed in log space with per-class weights parameterised by a softmax:
+\begin{equation}
+W_{i,c}^{\mathrm{eff}}=\frac{\exp(R_{i,c})}{\sum_j \exp(R_{j,c})},\quad
+\hat{p}_{n,c}=\sum_i W_{i,c}^{\mathrm{eff}}\,\log P_{i,n,c}+b_c.
+\label{eq:stacker}
+\end{equation}
+The per-class parameterisation lets a specialised member receive a large weight on its sub-group without weighing in elsewhere. $R$ and $b$ are fitted with AdamW ($1{,}500$ steps) on the validation labels, with Tikhonov regularisation ($\lambda\!=\!10^{-4}$); \textbf{fifteen $80/20$ bagging folds} are averaged and selection is done only on the held-out validation fold (never on test or the LB), to avoid any leakage. The final stacker aggregates \textbf{$95$ distinct checkpoints}, all from scratch: our self-supervised encoders (image-MAE ViT-B, video-MAE ViT-S, and the iBOT-initialised ViT-B) declined across four heads, complemented by about forty encoders trained from zero. On Track~B, conversely, the simplex keeps only the SSv2-aligned video models: InternVideo2 and the V-JEPA-L variants gather essentially all the weight (InternVideo2 alone holds about a third, Fig.~\ref{fig:weights}), while the ImageNet, Kinetics and feature-only members are driven to zero.
+
+\subsubsection{Sidecar training: reclaiming the validation set (Track~A no pretrain)}
+
+Once the aggregation weights are learned, the $6{,}745$ validation clips no longer serve training. We reclaim them without leakage, in two stages. For each architecture, a sidecar model, trained on the training set only, provides the validation predictions that calibrate the weights; a second model, trained on the union training + validation (about $52{,}000$ clips), provides the test predictions. The weights, frozen at the previous stage, are then applied to this second model's predictions. The scheme stays \textbf{leakage-free}: no weight is fitted on the outputs of a model that has seen the validation set, and the relative ranking of members estimated on the sidecar remains valid for its twin trained on more data. We thus reinject the $6{,}745$ validation clips ($+15\%$) into the models producing the submission, without giving up an honest calibration of the ensemble. This device also let us cheaply add about a dozen extra architectures (DaViT, CAFormer-S18, FocalNet, EdgeNeXt, ConvFormer, SwinV2, etc.) to the aggregation.
+
+%=================================================================
+\section{Results}
+\label{sec:results}
+%=================================================================
+
+\subsection{Track~A from scratch}
+\label{sec:res-scratch}
+
+\subsubsection{What the errors say}
+\label{sec:res-scratch-errors}
+
+Table~\ref{tab:err-decomp} breaks down the $3{,}770$ errors of our best encoder without pre-training (EfficientFormer-L, val $0.4411$). Three observations steer everything that follows: (i)~temporal inversions (Folding/Unfolding, Closing/Opening, Covering/Uncovering) account for only $3.9\%$ of errors, a sign that the sequential heads do exploit the order of the four frames; (ii)~left-right mirror confusions ($18\!\leftrightarrow\!19$) are zero ($0\%$) thanks to the label-aware augmentation fix; (iii)~Pretending vs.\ real confusions weigh $4.0\%$, an intrinsic ceiling (a mimed and a real gesture share the same first frames), and necessarily a small share in absolute terms: the four pretending classes are a minority ($399$ clips, $5.9\%$ of the validation set, three of them under $70$ samples), so even a high per-clip confusion rate can only produce few errors. \textbf{The rest, $92.1\%$, fall outside these three categories}: confusions between actions that differ in fine visual detail rather than in time-ordering, direction or mime. This split comes from the decomposition (Table~\ref{tab:err-decomp}), not from the matrix, which only illustrates the resulting spread of off-diagonal mass (Fig.~\ref{fig:cm}, left). The diagnosis is therefore clear: the limitation is the visual encoder, not the temporal head or the direction handling. This problem is what led us to self-supervised pre-training, in order to learn better representations; the per-class gains reported later (Fig.~\ref{fig:perclass}) confirm that it lifts precisely these confusions. 
+
+\begin{table*}[t]\centering\small
+\begin{tabular}{lr}
+\toprule
+\textsc{Error type} & \textsc{Proportion} \\
+\midrule
+Temporal inversion (Folding/Unfolding, Closing/Opening, Covering/Uncovering) & $3.9\%$ \\
+Left-right mirror (Pulling $18\!\leftrightarrow\!19$) & $0.0\%$ \\
+Pretending vs.\ real action & $4.0\%$ \\
+Other (fine-grained visual confusions) & $\mathbf{92.1\%}$ \\
+\bottomrule
+\end{tabular}
+\caption{Breakdown of the $3{,}770$ errors of the best from-scratch model (EfficientFormer-L, val $0.4411$) over the $6{,}745$ validation clips. The bottleneck is neither temporal nor directional, but visual.}
+\label{tab:err-decomp}
+\end{table*}
+
+\subsubsection{Sidecar: reclaiming the validation set}
+\label{sec:res-sidecar}
+
+\begin{table}[t]\centering\small
+\begin{tabular}{lcc}
+\toprule
+\textsc{Track~A, no pre-training} & score & set \\
+\midrule
+\multicolumn{3}{l}{\textit{Single from-scratch encoders}} \\
+NextViT-S                            & $0.4089$ & val \\
+EfficientFormerV2-L                  & $0.4132$ & val \\
+EfficientFormer-L (best)             & $0.4411$ & val \\
+\midrule
+\multicolumn{3}{l}{\textit{Validation reclaimed (sidecar) and aggregation}} \\
+EfficientFormer-L BiLSTM, full-data  & $0.4749$ & LB \\
+Ensemble, train-only (no sidecar)    & $\sim\!0.49$ & LB \\
+Ensemble $+$ sidecar                 & $\mathbf{>0.51}$ & LB \\
+\bottomrule
+\end{tabular}
+\caption{Track~A with no pre-training and no external data. Single from-scratch encoders top out near $0.44$ (held-out validation). Reclaiming the validation set with the sidecar scheme brings a single full-data EfficientFormer-L BiLSTM to $0.4749$ on the leaderboard, and aggregating the from-scratch members lifts the blend from $\sim\!0.49$ (train-only) to above $0.51$ (with sidecar). \emph{val}: held-out validation; \emph{LB}: Kaggle leaderboard (\S\ref{sec:problem}).}
+\label{tab:scratch-A}
+\end{table}
+
+\noindent The sidecar scheme (\S\ref{sec:method-stacker}) is what lets the submitted models train on the full training + validation union ($\sim\!52{,}000$ clips) while their aggregation weights stay calibrated leakage-free on validation. Each full-data variant also holds up on its own: our EfficientFormer-L BiLSTM, for one, reaches $0.4749$ on the leaderboard as a single model (Table~\ref{tab:scratch-A}). The payoff on the blend is concrete: the ensemble assembled from these full-data, sidecar-reclaimed members cleared $0.51$ on the leaderboard, whereas the same members trained on the training set alone, with the validation clips left out, sat around $0.49$, a direct $\sim\!+0.02$ from reclaiming the validation set. Together with the from-scratch encoders, these members earn their place in the final blend (\S\ref{sec:res-stacker}) less by individual accuracy than by the diversity they bring.
+
+\subsection{Pre-trained Track~A}
+\label{sec:res-pretrain}
+
+Table~\ref{tab:cascade} gives the validation accuracy of the downstream supervised fits, by SSL cascade generation and by head.
+
+\begin{table*}[t]\centering\small
+\begin{tabular}{lcccc}
+\toprule
+\textsc{SSL encoder} & \textsc{attn} & \textsc{perc} & \textsc{lstm} & \textsc{hybrid} \\
+\midrule
+\textsc{ssl600}                & $0.5788$ & $0.5758$ & $0.5729$ & $0.5781$ \\
+\textsc{ssl700}                & $0.5936$ & $0.5887$ & $0.5778$ & $0.5913$ \\
+\textsc{ssl800}                & $0.5960$ & $0.5901$ & $0.5810$ & $0.5895$ \\
+\midrule
+\textsc{ssl800}  + pseudo      & $0.6004$ & $0.5935$ & $0.5947$ & $0.5981$ \\
+\textsc{ssl1000} + pseudo      & $0.5539$ & $0.5508$ & $\mathbf{0.6061}$ & $0.5463$ \\
+\bottomrule
+\end{tabular}
+\caption{Validation accuracy of the downstream supervised fits, by SSL cascade generation (\S\ref{sec:method-ssl}) and by head. The first three rows are successive cascade generations of the same encoder (extended in epoch slices); the last two add pseudo-label distillation. Monotone gain up to \textsc{ssl800}; \textsc{ssl1000} was still pre-training at submission time, so only its BiLSTM head was fine-tuned to completion ($0.6061$) and its other heads stay low for lack of time.}
+\label{tab:cascade}
+\end{table*}
+
+\subsubsection{Accuracy grows with SSL epochs}
+\label{sec:res-ssl-epochs}
+
+\noindent Pre-training on the challenge data only pays off even before the cascade. On the image-MAE ViT-B, accuracy climbs from $\sim\!0.44$ (best from scratch) to $0.4976$ (Perceiver head) and $0.5075$ (Hybrid head), reaching $0.5122$ at best, with the video-MAE ViT-S following around $0.48$. This first jump of $\sim\!+0.05$ confirms that the bottleneck diagnosed in \S\ref{sec:res-scratch} lies in the representations, not the head.
+
+\smallskip\noindent The SSL cascade yields a monotone gain up to \textsc{ssl800}. The four heads progress simultaneously from \textsc{ssl600} to \textsc{ssl800} (up to $+0.017$): attention rises from $0.5788$ to $0.5960$, hybrid from $0.5781$ to $0.5895$. \textsc{ssl1000} was still pre-training on $28$~May, when we made our final submission, so only its BiLSTM head could be fine-tuned to completion ($0.6061$, our best single Track-A member); its other heads stay low because their fine-tunes were unfinished, not because of any ceiling. The curve was therefore cut off mid-rise, which is exactly why longer pre-training is our main improvement lever (\S\ref{sec:concl}).
+
+\smallskip\noindent The classes whose recall improves most between our best from-scratch and our best pre-trained Track~A model (Fig.~\ref{fig:perclass}) are, in decreasing order, Spilling\_next\_to ($+0.43$), Folding ($+0.27$), Opening ($+0.27$), Pretending\_pour ($+0.25$) and Unfolding ($+0.23$). The gain is uniformly positive over the $32$ populated classes (between $+0.015$ and $+0.43$), which rules out a benefit limited to majority classes. The least-improved classes (Pretending\_put, Throwing, Pretending\_throw) confirm that ``mimed vs.\ real'' actions form an intrinsic ceiling on four frames. The compared confusion matrices (Fig.~\ref{fig:cm}) show the clear shift of off-diagonal mass.
+
+\subsubsection{Pseudo-label distillation}
+\label{sec:res-pseudo}
+
+\noindent Pseudo-label distillation is not neutral, and it is the BiLSTM head that benefits most: at \textsc{ssl800}, where every head is fully trained, it lifts the BiLSTM from $0.5810$ to $0.5947$ and the attentive probe from $0.5960$ to $0.6004$.
+
+\subsubsection{Final submission and aggregation}
+\label{sec:res-stacker}
+
+\noindent We managed to train single models whose validation accuracy exceeds $0.6$ (our best, the \textsc{ssl1000}+BiLSTM, reaches $0.6061$, Table~\ref{tab:cascade}). On the leaderboard, the best single model scores about $0.58$ without pseudo-label distillation and about $0.59$ with it. Aggregation then takes us beyond any single model: the per-class softmax stacker (\S\ref{sec:method-stacker}) brings the $95$ members and the sidecar-reclaimed full-data variants (\S\ref{sec:res-sidecar}) together to reach $\mathbf{0.6070}$ on the leaderboard. Diversity, not individual strength, drives this gain: reintroducing weak but decorrelated architectures (CAFormer-S18, FocalNet, DaViT, of validation $\sim\!0.2$--$0.4$) improves the blend even though they are unusable alone, which is the whole point of exploring broadly and letting the per-class weighting extract the complementarity (Fig.~\ref{fig:weights}). The outcome is $1^{\mathrm{st}}$ place out of $20$ teams, comfortably ahead of the runner-up at $0.5836$.
+
+\subsection{Track~B: scores by pre-trained model}
+\label{sec:res-trackb}
+
+Table~\ref{tab:trackb} ranks the Track-B models by accuracy, and the ordering is almost entirely a story about pre-training. ImageNet backbones stall near $0.49$, blind to the video signal; Kinetics-400 models do a little better ($0.51$--$0.54$) but carry the wrong class distribution; SSv2-supervised models reach $0.57$--$0.59$; and the SSv2 self-supervised models, once fine-tuned, pull away decisively, with V-JEPA-L at $0.68$--$0.70$ and InternVideo2-1B at $0.7214$. This is where our broad exploration of the public catalogue really paid off: out of the many candidates we screened, two architectures stood out on this four-frame task, V-JEPA-L and, less conventionally, InternVideo2-1B, the latter a less common pick that became our single strongest backbone. Moving the pre-training from Kinetics to SSv2 alone is worth about ten points, more than any architecture change we tried: on Track~B, domain-aligned pre-training is the lever that matters. The aggregation reflects this on its own, the stacker zeroing out the ImageNet, Kinetics and feature-only members and keeping the SSv2 video family, InternVideo2 and the V-JEPA-L variants (Fig.~\ref{fig:weights}). The final blend reaches $\mathbf{0.7517}$, good for $2^{\mathrm{nd}}$ place out of $20$, just $0.0072$ behind the leader. Inside the leading pack the spread is small but usable, the V-JEPA-L seeds and SWA covering $0.6783$ to $0.6983$ and InternVideo2 $0.6955$ (v5) to $0.7214$ (full corpus, one epoch, LB); at the other extreme, models not built for actions simply fail, DINOv2+MLP at $0.3867$, CoTracker3+MLP at $0.1500$. Pushing these weaker, non-SSv2 models into the blend changes nothing: the simplex gives them no weight.
+
+%=================================================================
+\section{Conclusion and perspectives}
+\label{sec:concl}
+%=================================================================
+
+Our second place on Track~B ($0.7517$) follows above all from a thorough exploration of the public catalogue. We fine-tuned about fifteen models spanning the four pre-training regimes, and the lesson was unambiguous: almost all of the added value lies in the choice of pre-training, with the two SSv2-aligned video models, V-JEPA-2 and InternVideo2-1B, dominating the rest. A deliberately simple recipe, a full fine-tune with a split learning rate and a single epoch over the whole corpus, sufficed to extract their performance without memorisation.
+
+Our first place on Track~A ($0.6070$) rests on four ingredients that reinforced one another. The first is the sheer breadth of the search: the final aggregation combines $95$ distinct checkpoints drawn from more than sixty experiment families, across three encoder families and four temporal heads. The second is the early identification of the architectures that can be trained from scratch on so little data, the convolution-attention hybrids reaching $0.44$ where a pure Vision Transformer collapses to the majority-class level ($\sim\!6\%$). The third is a set of data-efficient techniques suited to the modest dataset, namely self-supervision on the challenge images alone, pseudo-label distillation and the label-aware augmentation fix. The fourth, more prosaic, is the sustained daily use of the shared cluster, the long pre-trainings occupying every free card day and night.
+
+The most actionable avenue for improvement is to extend the self-supervised pre-training, whether on more powerful hardware or simply over a longer horizon. The cascade was still rising from \textsc{ssl600} to \textsc{ssl800} (up to $+0.017$, monotone across the four heads, Table~\ref{tab:cascade}), and \textsc{ssl1000} was in fact still pre-training when we submitted, with only its BiLSTM head fine-tuned to completion (a new record of $0.6061$); the curve was therefore cut off mid-rise rather than having plateaued. We would expect a better-scheduled \textsc{ssl1500}--\textsc{ssl2000} cascade to push validation beyond $0.65$, a projected gain of roughly $+0.04$ on the leaderboard, though this remains an extrapolation that our GPU budget did not let us verify. Two further directions seem natural: soft pseudo-labels, which retain the teacher's full output distribution rather than its argmax, and a fourth round of the distillation loop, this time initialised from the $0.6070$ submission itself.
+
+\onecolumn
+\clearpage
+
+%=================================================================
+% APPENDIX A — TABLES (beyond 5 pages)
+%=================================================================
+\section*{Appendix~A. Supplementary tables}
+
+\begin{center}\small
+\begin{tabular}{lc}
+\toprule
+\textsc{Track~B: model fine-tuned on the 4 frames} & val \\
+\midrule
+CoTracker3 + MLP                                  & $0.1500$ \\
+DINOv2 + MLP                                      & $0.3867$ \\
+ConvNeXt-T ImageNet + LSTM                        & $0.4698$ \\
+EffNetV2-S ImageNet + LSTM                        & $0.4861$ \\
+ConvNeXt-S ImageNet + LSTM                        & $0.4875$ \\
+UniFormer-S K400                                  & $0.5125$ \\
+MViTv2-S K400                                     & $0.5201$ \\
+TimeSformer K400                                  & $0.5428$ \\
+VideoMAE-B SSv2                                   & $0.5764$ \\
+VideoMAE-L SSv2 (long training)                   & $0.5926$ \\
+V-JEPA-2-L SSv2 (first fine-tune)                 & $0.6783$ \\
+V-JEPA-L seed7                                    & $0.6824$ \\
+V-JEPA-L SSv2 (long training)                     & $0.6904$ \\
+V-JEPA-L SSv2 seed41 (last epoch)                 & $0.6918$ \\
+InternVideo2 v5                                   & $0.6955$ \\
+V-JEPA-L SSv2 seed13 (best-by-val)                & $0.6965$ \\
+InternVideo2 v4                                   & $0.6970$ \\
+V-JEPA-L SSv2 seed41 (SWA)                        & $0.6983$ \\
+\textbf{InternVideo2-1B SSv2 (full corpus, $1$ ep.)}$^{\dagger}$ & $\mathbf{0.7214}$ \\
+\bottomrule
+\end{tabular}
+\captionof{table}{Track~B: per-model accuracy, in increasing order. Held-out validation for the train-only fits (these feed the simplex); $^{\dagger}$ leaderboard (test) score for the full-corpus InternVideo2 fit, whose validation would be leaked (\S\ref{sec:problem}). The hierarchy follows the pre-training domain (ImageNet $<$ K400 $<$ SSv2-supervised $<$ SSv2-self-supervised+ft); the K400$\to$SSv2 move is worth $\sim\!10$ points. Final submission $0.7517$ ($2^{\mathrm{nd}}$ place).}
+\label{tab:trackb}
+\end{center}
+
+%=================================================================
+% APPENDIX B — FIGURES
+%=================================================================
+\section*{Appendix~B. Figures}
+
+
+
+\begin{center}
+\includegraphics[width=0.80\linewidth]{architecture_track_a.png}
+\captionof{figure}{Pre-trained Track~A architecture: the four frames pass through a ViT-B/16 encoder pre-trained by MAE on the challenge data only (\textsc{ssl700} generation), augmented with a zero-initialised ``SpaceTime'' temporal attention, then through one of the four heads (attentive, lstm, perceiver, hybrid) to $33$ logits.}
+\label{fig:archi}
+\end{center}
+
+\begin{center}
+\includegraphics[width=0.49\linewidth]{confusion_scratch.png}\hfill
+\includegraphics[width=0.49\linewidth]{confusion_pretrained.png}
+\captionof{figure}{Confusion matrices on validation ($6{,}745$ clips, $33$ classes). Left: best from scratch (EfficientFormer-L, val $0.44$). Right: cascade + pseudo-label distillation (\textsc{ssl1000}+BiLSTM+pseudo, val $0.61$). The diagonal clearly brightens with pre-training; the residual off-diagonal mass is what remains after removing the temporal, direction and pretending error categories (Table~\ref{tab:err-decomp}).}
+\label{fig:cm}
+\end{center}
+
+\begin{center}
+\includegraphics[width=\linewidth]{ensemble_weights.png}
+\captionof{figure}{Ensemble weight distribution. \textbf{Left:} on Track~A, the per-class softmax weight aggregated per model (averaged over the $32$ populated classes) spreads across many members, with no single model exceeding $\sim\!19\%$; the heaviest are the SSL-cascade heads, but the image MAE and the from-scratch encoders also carry weight. \textbf{Right:} on Track~B, the global simplex keeps the SSv2-aligned video family (InternVideo2 and V-JEPA-L variants, InternVideo2 leading at ${\sim}32\%$) and drives the ImageNet, Kinetics and feature-only members to zero. Weights fit on the validation set.}
+\label{fig:weights}
+\end{center}
+
+\begin{center}
+\includegraphics[width=0.82\linewidth]{per_class_recall.png}
+\captionof{figure}{Per-class recall: best from scratch (EfficientFormer-L) vs.\ best pre-trained Track~A model (\textsc{ssl1000}+BiLSTM+pseudo). Uniformly positive gain over the $32$ populated classes. Largest rises: Spilling\_next\_to ($+0.43$), Folding ($+0.27$), Opening ($+0.27$); smallest: Pretending\_put/throw, Throwing, intrinsically saturated on four frames.}
+\label{fig:perclass}
+\end{center}
+
+\clearpage
+\twocolumn
+
+%=================================================================
+\small
+\bibliographystyle{ieee_fullname}
+\begin{thebibliography}{99}
+
+\bibitem{goyal2017something}
+R.~Goyal, S.~Ebrahimi~Kahou, V.~Michalski et al.
+\newblock The ``Something Something'' video database for learning and evaluating visual common sense.
+\newblock In \emph{ICCV}, 2017.
+
+\bibitem{he2022mae}
+K.~He, X.~Chen, S.~Xie, Y.~Li, P.~Doll\'ar, and R.~Girshick.
+\newblock Masked autoencoders are scalable vision learners.
+\newblock In \emph{CVPR}, 2022.
+
+\bibitem{tong2022videomae}
+Z.~Tong, Y.~Song, J.~Wang, and L.~Wang.
+\newblock VideoMAE: Masked autoencoders are data-efficient learners for self-supervised video pre-training.
+\newblock In \emph{NeurIPS}, 2022.
+
+\bibitem{zhou2022ibot}
+J.~Zhou, C.~Wei, H.~Wang et al.
+\newblock iBOT: Image BERT pre-training with online tokenizer.
+\newblock In \emph{ICLR}, 2022.
+
+\bibitem{bardes2024vjepa}
+A.~Bardes, Q.~Garrido, J.~Ponce et al.
+\newblock V-JEPA: Latent video prediction for visual representation learning.
+\newblock In \emph{CVPR}, 2024.
+
+\bibitem{wang2024internvideo}
+Y.~Wang, K.~Li, X.~Li et al.
+\newblock InternVideo2: Scaling video foundation models for multimodal video understanding.
+\newblock In \emph{ECCV}, 2024.
+
+\bibitem{oquab2024dinov2}
+M.~Oquab, T.~Darcet, T.~Moutakanni et al.
+\newblock DINOv2: Learning robust visual features without supervision.
+\newblock \emph{TMLR}, 2024.
+
+\bibitem{jaegle2021perceiver}
+A.~Jaegle, F.~Gimeno, A.~Brock et al.
+\newblock Perceiver: General perception with iterative attention.
+\newblock In \emph{ICML}, 2021.
+
+\bibitem{karaev2024cotracker3}
+N.~Karaev, I.~Makarov, J.~Wang et al.
+\newblock CoTracker3: Simpler and better point tracking by pseudo-labelling real videos.
+\newblock \emph{arXiv:2410.11831}, 2024.
+
+\bibitem{li2023efficientformer}
+Y.~Li, J.~Hu, Y.~Wen et al.
+\newblock Rethinking vision transformers for MobileNet size and speed (EfficientFormerV2).
+\newblock In \emph{ICCV}, 2023.
+
+\bibitem{liu2022convnext}
+Z.~Liu, H.~Mao, C.-Y.~Wu, C.~Feichtenhofer, T.~Darrell, and S.~Xie.
+\newblock A ConvNet for the 2020s.
+\newblock In \emph{CVPR}, 2022.
+
+\bibitem{li2022mvitv2}
+Y.~Li, C.-Y.~Wu, H.~Fan et al.
+\newblock MViTv2: Improved multiscale vision transformers for classification and detection.
+\newblock In \emph{CVPR}, 2022.
+
+\bibitem{bertasius2021timesformer}
+G.~Bertasius, H.~Wang, and L.~Torresani.
+\newblock Is space-time attention all you need for video understanding? (TimeSformer)
+\newblock In \emph{ICML}, 2021.
+
+\bibitem{li2022uniformer}
+K.~Li, Y.~Wang, P.~Gao et al.
+\newblock UniFormer: Unifying convolution and self-attention for visual recognition.
+\newblock In \emph{ICLR}, 2022.
+
+\bibitem{vaswani2017attention}
+A.~Vaswani, N.~Shazeer, N.~Parmar et al.
+\newblock Attention is all you need.
+\newblock In \emph{NeurIPS}, 2017.
+
+\end{thebibliography}
+
+\end{document}

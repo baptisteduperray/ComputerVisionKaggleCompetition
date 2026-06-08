@@ -130,9 +130,32 @@ weight on the two SSv2-self-supervised members. See `whatnext.finetune.track_b_{
 
 ## 5. Results
 
+The full 10-page write-up is in **[docs/report_en.pdf](docs/report_en.pdf)**; the headline numbers and the
+ablations behind them are below.
+
 ![Leaderboard progression](docs/figures/lb_progression.png)
 
-**Track A, SSL cascade (validation top-1 by generation and head):**
+### 5.1 Track A (closed-world)
+
+The ladder from a single from-scratch encoder to the 1st-place ensemble (validation top-1 unless noted):
+
+| Stage | Model | val |
+|-------|-------|:---:|
+| From scratch (conv-attention hybrid) | EfficientFormer-L, strong aug | 0.4411 |
+| From scratch (hybrid) | EfficientFormerV2-L / NextViT-S | 0.413 / 0.409 |
+| On-data SSL (VideoMAE-S) | + Perceiver (m5p) / + LSTM (m5l) | 0.478 / 0.481 |
+| On-data SSL (MAE-2D ViT-B) | + Perceiver (m4a) | 0.4976 |
+| On-data SSL (MAE-2D ViT-B) | + Hybrid head (m4c) | 0.5075 |
+| On-data SSL + aux losses | + PDH + Multi-Clip (m4d_v2) | 0.5122 |
+| SSL cascade | ssl800 + Attentive Probe | 0.5960 |
+| SSL cascade + pseudo-label | ssl1000 + BiLSTM + pseudo | **0.6061** |
+| **Ensemble (95 checkpoints)** | per-class log-space bagged stacker | **0.6070 LB (1st / 20)** |
+
+Two jumps drive it: hybrid from scratch (~0.44) to on-data MAE ViT-B with auxiliary losses (0.5122) to
+cascade + pseudo-label (0.6061 val, 0.6070 LB, 1st by 0.0006). A pure ViT from scratch collapses to ~6% (the
+majority-class baseline); the convolutional stages of the hybrids are what let them converge on ~52k clips.
+
+SSL cascade detail (validation top-1 by generation and head):
 
 | Encoder | attn | perceiver | lstm | hybrid |
 |---------|:----:|:---------:|:----:|:------:|
@@ -142,16 +165,36 @@ weight on the two SSv2-self-supervised members. See `whatnext.finetune.track_b_{
 | ssl800 + pseudo | 0.6004 | 0.5935 | 0.5947 | 0.5981 |
 | ssl1000 + pseudo | 0.5539 | 0.5508 | **0.6061** | 0.5463 |
 
-Two jumps: hybrid conv-attention from scratch (~0.44) to our on-data MAE ViT-B with auxiliary losses
-(0.5122) to cascade + pseudo-label (0.6061 val, **0.6070** on Kaggle, 1st by 0.0006). A pure ViT from scratch
-collapses to ~6% (majority-class baseline); the convolutional stages of the hybrids are what let them
-converge on ~52k clips. The pretraining lift is uniformly positive across all 32 populated classes:
+The pretraining lift is uniformly positive across all 32 populated classes (left: from scratch, val 0.44;
+right: pretrained + pseudo-label, val 0.61):
 
-| From scratch (val 0.44) | Pretrained + pseudo (val 0.61) |
-|:-----------------------:|:------------------------------:|
+| From scratch | Pretrained + pseudo |
+|:------------:|:-------------------:|
 | ![](docs/figures/confusion_scratch.png) | ![](docs/figures/confusion_pretrained.png) |
 
 ![Per-class recall gain](docs/figures/per_class_recall.png)
+
+### 5.2 Track B (open-world)
+
+Per-model validation top-1, sorted. The ranking is set almost entirely by the **pretraining domain**:
+
+| Model | Pretraining | val |
+|-------|-------------|:---:|
+| CoTracker3 + MLP | point tracking | 0.150 |
+| DINOv2 + MLP | image self-sup. | 0.387 |
+| ConvNeXt-T / ConvNeXt-S + LSTM | ImageNet | 0.470 / 0.488 |
+| EfficientNetV2-S + LSTM | ImageNet | 0.486 |
+| UniFormer-S | Kinetics-400 | 0.5125 |
+| MViTv2-S | Kinetics-400 | 0.5201 |
+| TimeSformer | Kinetics-400 | 0.5428 |
+| VideoMAE-B | SSv2 supervised | 0.5764 |
+| VideoMAE-L (long) | SSv2 supervised | 0.5926 |
+| V-JEPA-2-L (seeds / SWA) | SSv2 self-sup. + finetune | 0.678 to 0.698 |
+| InternVideo2 (v4 / v5) | SSv2 self-sup. + finetune | 0.696 / 0.697 |
+| **InternVideo2-1B (full corpus, 1 epoch)** | SSv2 self-sup. + finetune | **0.7214** |
+| **Ensemble (2 members)** | stacker | **0.7517 LB (2nd / 20)** |
+
+The Kinetics-400 to SSv2 jump is worth ~10 points, larger than any architecture change measured.
 
 ---
 
@@ -211,10 +254,11 @@ src/whatnext/
   utils/       seed, metrics, normalisation constants
 configs/       track_a_members.txt   (the 95-member ensemble list)
 artifacts/     probs/ (cached member probabilities), pseudo_labels/ (3 distillation iterations)
-docs/          methodology.md, exploration.md, figures/
+docs/          report_en.pdf (10-page report), methodology.md, exploration.md, figures/
 ```
 
-- [docs/methodology.md](docs/methodology.md) — full technical write-up.
+- [docs/report_en.pdf](docs/report_en.pdf) — the full 10-page technical report.
+- [docs/methodology.md](docs/methodology.md) — condensed technical write-up.
 - [docs/exploration.md](docs/exploration.md) — the breadth: every family tried, what worked and what did not.
 
 ## Acknowledgements
