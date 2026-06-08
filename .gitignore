@@ -1,0 +1,26 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.eggs/
+build/
+dist/
+.venv/
+venv/
+.env
+
+# Data (Kaggle challenge zips + labels: not redistributable, download from the competition)
+*.zip
+kaggle_data/
+
+# Model weights (large; fetch via scripts/download_weights.sh)
+weights/*.pt
+weights/*.pth
+weights/*.safetensors
+
+# Run outputs
+outputs/
+runs/
+submissions/
+submission*.csv
+*.log

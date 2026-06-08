@@ -1,0 +1,14 @@
+# Core (enough to run the ensemble stacker on cached probabilities, CPU-only)
+torch>=2.1
+torchvision>=0.16
+numpy>=1.24
+pillow>=9.5
+
+# Encoders (Track A: timm ViT/EfficientFormer/MaxViT; from-scratch + MAE/VideoMAE)
+timm>=0.9.16
+
+# Foundation models (Track B: V-JEPA-2 via HuggingFace Transformers)
+transformers>=4.44
+
+# InternVideo2-1B (Track B) additionally needs the OpenGVLab InternVideo2 repo on
+# the path; set WHN_INTERNVIDEO2_REPO=/path/to/InternVideo2/single_modality.

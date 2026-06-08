@@ -1,0 +1,99 @@
+# Track A (closed-world) ensemble members: our own from-scratch + MAE-on-challenge-data only.
+# Each name is a cache stem with {name}_val.pt and {name}_test.pt under artifacts/probs/.
+# The 95-member pool behind the 1st-place 0.6070 submission; (missing) = no surviving local cache.
+
+m4a_ema_ep11
+m4b_ema_ep32   # (missing)
+m4c_ema_ep22
+m4d_v2_ema_ep9
+m4d_v2_ep20   # (missing)
+m4d_v3_fresh   # (missing)
+m4d_v3b_fresh   # (missing)
+m4d_aug_fresh   # (missing)
+m4d_dt_fresh   # (missing)
+m4dt_ema_ep16   # (missing)
+m4e_ema_ep12   # (missing)
+m4e_ep21   # (missing)
+m4s_ema_ep20   # (missing)
+m5l_ema_ep24
+m5p_ema_ep10
+m5b_perc_fresh   # (missing)
+m5b_lstm_fresh   # (missing)
+m5b_attn_fresh   # (missing)
+m5b400_perc_v3   # (missing)
+m5b400_attn_v4   # (missing)
+m5b400_lstm_v4   # (missing)
+m5b400_hybrid_v4   # (missing)
+m5b600_attn
+m5b600_lstm
+m5b600_hybrid
+m5b600_perc
+m5b600pseudo
+m5b700_attn
+m5b700_lstm
+m5b700_hybrid
+m5b700_perc
+m5b700pseudo
+m5b800_perc
+m5b800_attn
+m5b800_hybrid
+m5b800pseudo_perc
+m5b800pseudo_attn
+m5b800pseudo_lstm
+m5b800pseudo_hybrid
+m5b1000_perc
+m5b1000_attn
+m5b1000_lstm
+m5b1000_hybrid
+m5b1000pseudo_perc
+m5b1000pseudo_attn
+m5b1000pseudo_lstm
+m5b1000pseudo_hybrid
+m7b_perc   # (missing)
+m7b_lstm   # (missing)
+m7b_attn   # (missing)
+m7b_hybrid   # (missing)
+m9b_a   # (missing)
+m9b_b   # (missing)
+m9b_c   # (missing)
+m9b_d   # (missing)
+c67e_effformer_l_strongaug
+c67a_nextvit_s_v2
+c67d_effformerv2_s1   # (missing)
+c67c_mobilevitv2   # (missing)
+c64a_effformerv2_l
+c64b_maxvit_small   # (missing)
+c64c_poolformer_s24   # (missing)
+c62a_effformerv2_long   # (missing)
+c62b_davit_tiny   # (missing)
+c62c_tinyvit21m_v2   # (missing)
+c59a_maxvit_seed7   # (missing)
+c59b_maxvit_seed99   # (missing)
+c59c_coatnet1   # (missing)
+c59d_effformerv2   # (missing)
+c56a_maxvit_tiny   # (missing)
+c56b_coatnet0   # (missing)
+c54a_effv2s_patched   # (missing)
+c54b_effb0_patched   # (missing)
+c54c_effb0_seed7_patched   # (missing)
+c54d_effv2s_modaug_patched   # (missing)
+c54e_r2plus1d_patched   # (missing)
+c54f_mc3_patched   # (missing)
+c54g_s3d_patched   # (missing)
+c41b_v2_patched   # (missing)
+c41b_effnetv2s_pseudo_c40   # (missing)
+c41c_regnety_008   # (missing)
+c41d_convnext_pico   # (missing)
+c11_effnetv2s_scratch_lstm   # (missing)
+c28_effnetv2s_pseudo   # (missing)
+c29_effnetv2m_scratch_lstm   # (missing)
+c30_effnetv2s_modaug   # (missing)
+c32_convnext_tiny_pseudo   # (missing)
+c39_effb0   # (missing)
+c39_r2plus1d_18   # (missing)
+c39_mc3_18   # (missing)
+c39_s3d   # (missing)
+c15_flow_cnn_scratch_cd9dd0dd5933   # (missing)
+c35bis_efficientformer_v2_kaug   # (missing)
+c9_convnext_tiny_scratch_lstm   # (missing)
+c9_effnet_b0_scratch_lstm   # (missing)

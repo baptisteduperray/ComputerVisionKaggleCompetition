@@ -1,0 +1,32 @@
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "whatnext"
+version = "1.0.0"
+description = "Data-efficient 4-frame action anticipation on Something-Something-V2 (1st place closed-world, 2nd place open-world)"
+readme = "README.md"
+requires-python = ">=3.10"
+authors = [
+    { name = "Baptiste Duperray" },
+    { name = "Clarisse Douysset" },
+]
+keywords = [
+    "action-anticipation", "video-understanding", "self-supervised-learning",
+    "masked-autoencoder", "vision-transformer", "ensemble", "data-efficient",
+]
+dependencies = [
+    "torch>=2.1",
+    "torchvision>=0.16",
+    "numpy>=1.24",
+    "pillow>=9.5",
+]
+
+[project.optional-dependencies]
+# Encoders / foundation models. Not required to run the ensemble stacker.
+models = ["timm>=0.9.16", "transformers>=4.44"]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+include = ["whatnext*"]
